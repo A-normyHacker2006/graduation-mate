@@ -10,7 +10,12 @@ import { StepProps } from "./types";
 
 const schema = z.object({
   bio: z.string().max(300, "Bio must be at most 300 characters").optional(),
-  linkedin_url: z.union([z.string().url("Must be a valid URL"), z.literal("")]),
+  linkedin_url: z.union([
+    z.string().url("Must be a valid URL").refine((val) => val.includes("linkedin.com"), {
+      message: "Must be a valid LinkedIn URL",
+    }),
+    z.literal(""),
+  ]),
   whatsapp_number: z
     .string()
     .regex(

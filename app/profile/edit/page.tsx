@@ -86,7 +86,9 @@ const schema = z.object({
   track: z.string().min(1, "Track is required"),
   bio: z.string().max(300).optional(),
   linkedin_url: z.union([
-    z.string().url("Must be a valid URL"),
+    z.string().url("Must be a valid URL").refine((val) => val.includes("linkedin.com"), {
+      message: "Must be a valid LinkedIn URL",
+    }),
     z.literal(""),
   ]),
   whatsapp_number: z

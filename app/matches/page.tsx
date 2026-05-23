@@ -8,10 +8,13 @@ import {
   getMatchesForProfile,
   resolveProfileContacts,
   updateContactSharing,
+  createMatch,
 } from "@/lib/queries/matches";
+import { getPendingSwipes, insertSwipe } from "@/lib/queries/swipes";
 import { getTeamById, getTeamMembers } from "@/lib/queries/teams";
 import { getInitials, getTrackBadge, cn } from "@/lib/utils";
-import { MessageCircle, Briefcase, Lock, Unlock } from "lucide-react";
+import { MessageCircle, Briefcase, Lock, Unlock, Check, X } from "lucide-react";
+import { toast } from "react-hot-toast";
 import Badge from "@/components/ui/Badge";
 import SkillBadge from "@/components/profile/SkillBadge";
 import Button from "@/components/ui/Button";
@@ -49,6 +52,7 @@ export default function MatchesPage() {
   const router = useRouter();
   const { getFreshUser } = useCurrentUser();
   const [matches, setMatches] = useState<any[]>([]);
+  const [pendingRequests, setPendingRequests] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [currentUserId, setCurrentUserId] = useState<string>("");
   const [togglingMap, setTogglingMap] = useState<Record<string, boolean>>({});
@@ -64,11 +68,42 @@ export default function MatchesPage() {
       setCurrentUserId(user.profileId);
 
       try {
-        const { data, error } = await getMatchesForProfile(user.profileId);
-        if (error) throw error;
-        if (data) {
+        const [matchesRes, pendingRes] = await Promise.all([
+          getMatchesForProfile(user.profileId),
+          getPendingSwipes(user.profileId),
+        ]);
+
+        if (matchesRes.error) throw matchesRes.error;
+        if (pendingRes.error) throw pendingRes.error;
+
+        if (pendingRes.data) {
+          const pendingWithTeams = await Promise.all(
+            pendingRes.data.map(async (profile: any) => {
+              if (profile.team_id) {
+                try {
+                  const team = await getTeamById(profile.team_id);
+                  const members = await getTeamMembers(profile.team_id);
+                  const teammates = members.filter(
+                    (m: any) => m.id !== profile.id,
+                  );
+                  return {
+                    ...profile,
+                    teamName: team?.name || "Team",
+                    teammates: teammates || [],
+                  };
+                } catch (err) {
+                  console.error("Error fetching pending team members:", err);
+                }
+              }
+              return profile;
+            })
+          );
+          setPendingRequests(pendingWithTeams);
+        }
+
+        if (matchesRes.data) {
           const matchesWithTeams = await Promise.all(
-            data.map(async (match: any) => {
+            matchesRes.data.map(async (match: any) => {
               const p1 = Array.isArray(match.profile1)
                 ? match.profile1[0]
                 : match.profile1;
@@ -149,6 +184,27 @@ export default function MatchesPage() {
     }
   };
 
+  const handleAccept = async (profileId: string) => {
+    try {
+      await insertSwipe(currentUserId, profileId, "RIGHT");
+      await createMatch(currentUserId, profileId);
+      toast.success("Match accepted!");
+      window.location.reload();
+    } catch (err) {
+      toast.error("Failed to accept match");
+    }
+  };
+
+  const handleDecline = async (profileId: string) => {
+    try {
+      await insertSwipe(currentUserId, profileId, "LEFT");
+      setPendingRequests((prev) => prev.filter((p) => p.id !== profileId));
+      toast.success("Request declined");
+    } catch (err) {
+      toast.error("Failed to decline request");
+    }
+  };
+
   if (isLoading) {
     return (
       <div className="p-6 h-[calc(100vh-80px)] overflow-y-auto space-y-6 animate-pulse">
@@ -167,12 +223,140 @@ export default function MatchesPage() {
 
   return (
     <div className="p-6 h-[calc(100vh-80px)] overflow-y-auto">
+      {pendingRequests.length > 0 && (
+        <div className="mb-10">
+          <div className="mb-6">
+            <h2 className="text-xl font-bold text-gray-900">Pending Requests</h2>
+            <p className="text-sm text-gray-500 mt-1">
+              People who want to team up with you
+            </p>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+            {pendingRequests.map((profile) => (
+              <div
+                key={profile.id}
+                className="bg-white rounded-2xl border border-orange-200 shadow-sm overflow-hidden flex flex-col relative ring-1 ring-orange-500/20"
+              >
+                <div className="absolute top-2 right-2 flex gap-1 z-10">
+                  <button
+                    onClick={() => handleAccept(profile.id)}
+                    className="w-7 h-7 bg-green-500 hover:bg-green-600 text-white rounded-full flex items-center justify-center shadow-md transition-transform hover:scale-110"
+                    title="Accept Match"
+                  >
+                    <Check className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() => handleDecline(profile.id)}
+                    className="w-7 h-7 bg-red-500 hover:bg-red-600 text-white rounded-full flex items-center justify-center shadow-md transition-transform hover:scale-110"
+                    title="Decline"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                
+                {/* Header: Avatar & Name */}
+                <div className="p-3 pb-0 flex flex-col items-center text-center space-y-2 mt-2">
+                  {profile.avatar_url ? (
+                    <img
+                      src={profile.avatar_url}
+                      alt={profile.full_name}
+                      className="w-14 h-14 rounded-full object-cover ring-2 ring-orange-100"
+                    />
+                  ) : (
+                    <div
+                      className={cn(
+                        "w-14 h-14 rounded-full flex items-center justify-center text-white font-bold text-base ring-2 ring-orange-100",
+                        getAvatarBg(profile.full_name),
+                      )}
+                    >
+                      {getInitials(profile.full_name)}
+                    </div>
+                  )}
+                  <div>
+                    <h3 className="font-bold text-gray-900 text-sm line-clamp-1">
+                      {profile.full_name}
+                    </h3>
+                  </div>
+                </div>
+
+                {/* Track Badge */}
+                <div className="px-3 pt-2 flex justify-center">
+                  <Badge color={getTrackBadge(profile.track).color}>
+                    {getTrackBadge(profile.track).label}
+                  </Badge>
+                </div>
+
+                {/* Skills */}
+                <div className="px-3 py-2 flex-1 flex flex-col justify-center min-h-[50px]">
+                  <div className="flex flex-wrap gap-1 justify-center">
+                    {profile.skills?.slice(0, 3).map((skill: string) => (
+                      <SkillBadge key={skill} skill={skill} />
+                    ))}
+                    {profile.skills?.length > 3 && (
+                      <span className="text-[10px] text-gray-400 self-center">
+                        +{profile.skills.length - 3}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Team Details & Teammates */}
+                {profile.teamName && (
+                  <div className="px-3 py-2.5 border-t border-orange-100 bg-orange-50/50 text-left flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[10px] font-black text-[#ef4d23] uppercase tracking-wider line-clamp-1">
+                        👥 Team: {profile.teamName}
+                      </p>
+                      {profile.teammates && profile.teammates.length > 0 ? (
+                        <div className="mt-1.5 flex flex-col gap-1">
+                          <span className="text-[9px] text-gray-400 font-semibold">
+                            Classmates:
+                          </span>
+                          <div className="flex flex-col gap-1">
+                            {profile.teammates.map((t: any) => (
+                              <div key={t.id} className="flex items-center gap-1.5">
+                                {t.avatar_url ? (
+                                  <img
+                                    src={t.avatar_url}
+                                    alt={t.full_name}
+                                    className="h-4 w-4 rounded-full ring-1 ring-white object-cover shrink-0"
+                                  />
+                                ) : (
+                                  <div
+                                    className={cn(
+                                      "h-4 w-4 rounded-full ring-1 ring-white flex items-center justify-center text-[7px] font-black text-white shrink-0",
+                                      getAvatarBg(t.full_name),
+                                    )}
+                                  >
+                                    {getInitials(t.full_name)}
+                                  </div>
+                                )}
+                                <span className="text-[10px] font-medium text-gray-600 line-clamp-1">
+                                  {t.full_name}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="text-[9px] text-gray-400 italic mt-0.5">
+                          No teammates joined yet
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="mb-8">
         <h1 className="text-2xl font-bold text-gray-900">Your Matches</h1>
         <p className="text-sm text-gray-500 mt-1">
           {matches.length}{" "}
-          {matches.length === 1 ? "person wants" : "people want"} to team up
-          with you
+          {matches.length === 1 ? "person is" : "people are"} matched with you
         </p>
       </div>
 
@@ -280,33 +464,34 @@ export default function MatchesPage() {
                         👥 Team: {match.teamName}
                       </p>
                       {match.teammates && match.teammates.length > 0 ? (
-                        <div className="mt-1 flex items-center gap-1.5">
-                          <span className="text-[9px] text-gray-400 font-semibold shrink-0">
+                        <div className="mt-1.5 flex flex-col gap-1">
+                          <span className="text-[9px] text-gray-400 font-semibold">
                             Classmates:
                           </span>
-                          <div className="flex -space-x-1.5 overflow-hidden">
-                            {match.teammates.map((t: any) =>
-                              t.avatar_url ? (
-                                <img
-                                  key={t.id}
-                                  src={t.avatar_url}
-                                  alt={t.full_name}
-                                  title={t.full_name}
-                                  className="inline-block h-5 w-5 rounded-full ring-2 ring-white object-cover"
-                                />
-                              ) : (
-                                <div
-                                  key={t.id}
-                                  title={t.full_name}
-                                  className={cn(
-                                    "inline-block h-5 w-5 rounded-full ring-2 ring-white flex items-center justify-center text-[8px] font-black text-white",
-                                    getAvatarBg(t.full_name),
-                                  )}
-                                >
-                                  {getInitials(t.full_name)}
-                                </div>
-                              ),
-                            )}
+                          <div className="flex flex-col gap-1">
+                            {match.teammates.map((t: any) => (
+                              <div key={t.id} className="flex items-center gap-1.5">
+                                {t.avatar_url ? (
+                                  <img
+                                    src={t.avatar_url}
+                                    alt={t.full_name}
+                                    className="h-4 w-4 rounded-full ring-1 ring-white object-cover shrink-0"
+                                  />
+                                ) : (
+                                  <div
+                                    className={cn(
+                                      "h-4 w-4 rounded-full ring-1 ring-white flex items-center justify-center text-[7px] font-black text-white shrink-0",
+                                      getAvatarBg(t.full_name),
+                                    )}
+                                  >
+                                    {getInitials(t.full_name)}
+                                  </div>
+                                )}
+                                <span className="text-[10px] font-medium text-gray-600 line-clamp-1">
+                                  {t.full_name}
+                                </span>
+                              </div>
+                            ))}
                           </div>
                         </div>
                       ) : (
